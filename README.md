@@ -18,7 +18,10 @@ It integrates seamlessly with your project by:
 - **Semantic Versioning (SemVer)** support:
   - Major and minor versions are manually maintained.
   - Build (patch) version is automatically incremented during the build process.
-- Configurable via MSBuild.
+- **Centralized Solution-Level Versioning**:
+  - Supports a single `Version.txt` (or `version.txt`) at the solution root (`$(SolutionDir)`) shared across all projects in the solution, incrementing once per solution build so every project receives the same version.
+  - Remains backwards compatible with per-project `Properties/Version.txt` files (prioritizing a solution-level `Version.txt` when both exist).
+- Configurable via MSBuild (`$(VersionFile)`).
 - Works in CI/CD pipelines or local builds.
   
 ---
@@ -38,7 +41,11 @@ Or visit the [NuGet package page](https://www.nuget.org/packages/MSBuild.Version
 ## 🛠️ Usage Instructions
 
 1. **Post-installation Setup**:  
-   After installing the package, locate the `Version.txt` file in the **Properties** folder of your project. Update the file with your current project version in the SemVer format:  
+   Choose either **per-project** or **solution-wide** versioning:
+   - **Per-Project Versioning (default)**: After installing the package, locate the `Version.txt` file in the **Properties** folder of your project.
+   - **Single Solution-Wide Versioning**: Create a single `Version.txt` (or `version.txt`) file in your solution's root directory (`$(SolutionDir)`). When present, `MSBuild.Version.Target` automatically prioritizes the solution-level file over project-level `Properties/Version.txt` files and increments it once per solution build so all projects in the solution share the same version.
+
+   Update the file with your current version in the SemVer format:  
    ```
    Major.Minor.Patch
    ```

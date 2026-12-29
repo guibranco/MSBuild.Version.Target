@@ -25,6 +25,7 @@ and a version tracking file (`Version.txt`) during every project build (excludin
 
 1. **Version.txt** File:  
    Upon installation, a file named `Version.txt` is created in the `Properties` directory.  
+   - You may also place a single centralized `Version.txt` (or `version.txt`) in your solution root (`$(SolutionDir)`). If a solution-level `Version.txt` is present, it takes precedence over project-level `Properties/Version.txt` files and generates the same version across all projects in the solution.
    - Edit this file to set your starting version in the format:  
      ```
      Major.Minor.Build (e.g., 1.0.0)

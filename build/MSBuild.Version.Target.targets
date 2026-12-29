@@ -1,23 +1,76 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
-        <VersionFile Condition="'$(VersionFile)'==''">Properties/Version.txt</VersionFile>
+        <_SolutionUpperVersionFile Condition="'$(SolutionDir)' != '' and '$(SolutionDir)' != '*Undefined*'">$([System.IO.Path]::Combine('$(SolutionDir)', 'Version.txt'))</_SolutionUpperVersionFile>
+        <_SolutionLowerVersionFile Condition="'$(SolutionDir)' != '' and '$(SolutionDir)' != '*Undefined*'">$([System.IO.Path]::Combine('$(SolutionDir)', 'version.txt'))</_SolutionLowerVersionFile>
+        <_IsSolutionVersionFile>false</_IsSolutionVersionFile>
+        <_IsSolutionVersionFile Condition="'$(VersionFile)' == '' and (('$(_SolutionUpperVersionFile)' != '' and Exists('$(_SolutionUpperVersionFile)')) or ('$(_SolutionLowerVersionFile)' != '' and Exists('$(_SolutionLowerVersionFile)')))">true</_IsSolutionVersionFile>
+        <VersionFile Condition="'$(VersionFile)' == '' and '$(_SolutionUpperVersionFile)' != '' and Exists('$(_SolutionUpperVersionFile)')">$(_SolutionUpperVersionFile)</VersionFile>
+        <VersionFile Condition="'$(VersionFile)' == '' and '$(_SolutionLowerVersionFile)' != '' and Exists('$(_SolutionLowerVersionFile)')">$(_SolutionLowerVersionFile)</VersionFile>
+        <VersionFile Condition="'$(VersionFile)' == '' and Exists('Properties/Version.txt')">Properties/Version.txt</VersionFile>
+        <VersionFile Condition="'$(VersionFile)' == '' and Exists('Properties/version.txt')">Properties/version.txt</VersionFile>
+        <VersionFile Condition="'$(VersionFile)' == ''">Properties/Version.txt</VersionFile>
+
+        <_MSBuildVersionTaskFactory Condition="Exists('$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll')">RoslynCodeTaskFactory</_MSBuildVersionTaskFactory>
+        <_MSBuildVersionTaskFactory Condition="'$(_MSBuildVersionTaskFactory)' == ''">CodeTaskFactory</_MSBuildVersionTaskFactory>
+        <_MSBuildVersionTaskAssembly Condition="Exists('$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll')">$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll</_MSBuildVersionTaskAssembly>
+        <_MSBuildVersionTaskAssembly Condition="'$(_MSBuildVersionTaskAssembly)' == ''">$(MSBuildToolsPath)\Microsoft.Build.Tasks.v4.0.dll</_MSBuildVersionTaskAssembly>
     </PropertyGroup>
+
+    <UsingTask TaskName="ResolveVersionIncrementState" TaskFactory="$(_MSBuildVersionTaskFactory)" AssemblyFile="$(_MSBuildVersionTaskAssembly)">
+        <ParameterGroup>
+            <VersionFile ParameterType="System.String" Required="true" />
+            <IsSolutionVersionFile ParameterType="System.Boolean" Required="true" />
+            <ShouldIncrement ParameterType="System.Boolean" Output="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System" />
+            <Using Namespace="System.IO" />
+            <Using Namespace="Microsoft.Build.Framework" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                if (!IsSolutionVersionFile)
+                {
+                    ShouldIncrement = true;
+                }
+                else
+                {
+                    string key = "MSBuild.Version.Target:" + Path.GetFullPath(VersionFile);
+                    object existing = BuildEngine4.GetRegisteredTaskObject(key, RegisteredTaskObjectLifetime.Build);
+                    if (existing == null)
+                    {
+                        BuildEngine4.RegisterTaskObject(key, "incremented", RegisteredTaskObjectLifetime.Build, true);
+                        ShouldIncrement = true;
+                    }
+                    else
+                    {
+                        ShouldIncrement = false;
+                    }
+                }
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
     <Target Name="MSBuildVersionTarget" BeforeTargets="BeforeBuild">
-        <Version Condition="'$(Configuration)' != 'Release'" VersionFile="$(VersionFile)" BuildType="Increment">
+        <ResolveVersionIncrementState Condition="'$(Configuration)' != 'Release'"
+                                      VersionFile="$(VersionFile)"
+                                      IsSolutionVersionFile="$(_IsSolutionVersionFile)">
+            <Output TaskParameter="ShouldIncrement" PropertyName="_ShouldIncrementVersionFile" />
+        </ResolveVersionIncrementState>
+
+        <Version Condition="'$(Configuration)' != 'Release' and '$(_ShouldIncrementVersionFile)' == 'true'" VersionFile="$(VersionFile)" BuildType="Increment">
             <Output TaskParameter="Major" PropertyName="Major" />
             <Output TaskParameter="Minor" PropertyName="Minor" />
             <Output TaskParameter="Build" PropertyName="Build" />
             <Output TaskParameter="Revision" PropertyName="Revision" />
         </Version>
-        <Version Condition="'$(Configuration)' == 'Release'" VersionFile="$(VersionFile)">
+        <Version Condition="'$(Configuration)' == 'Release' or '$(_ShouldIncrementVersionFile)' != 'true'" VersionFile="$(VersionFile)">
             <Output TaskParameter="Major" PropertyName="Major" />
             <Output TaskParameter="Minor" PropertyName="Minor" />
             <Output TaskParameter="Build" PropertyName="Build" />
             <Output TaskParameter="Revision" PropertyName="Revision" />
         </Version>
         <Message Text="Current version: $(Major).$(Minor).$(Build)" />
-        <FileUpdate Condition="'$(Configuration)' != 'Release'" Files="Properties\AssemblyInfo.cs" Regex="(\d+)\.(\d+)\.(\d+).(\d+)" ReplacementText="$(Major).$(Minor).$(Build).$(Revision)" />
-        <FileUpdate Condition="'$(Configuration)' != 'Release'" Files="Properties\Version.txt" Regex="(\d+)\.(\d+)\.(\d+).(\d+)" ReplacementText="$(Major).$(Minor).$(Build).$(Revision)" />
+        <FileUpdate Condition="'$(Configuration)' != 'Release' and Exists('Properties\AssemblyInfo.cs')" Files="Properties\AssemblyInfo.cs" Regex="(\d+)\.(\d+)\.(\d+).(\d+)" ReplacementText="$(Major).$(Minor).$(Build).$(Revision)" />
+        <FileUpdate Condition="'$(Configuration)' != 'Release' and '$(_ShouldIncrementVersionFile)' == 'true'" Files="$(VersionFile)" Regex="(\d+)\.(\d+)\.(\d+).(\d+)" ReplacementText="$(Major).$(Minor).$(Build).$(Revision)" />
     </Target>
 </Project>
