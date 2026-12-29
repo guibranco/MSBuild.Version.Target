@@ -40,12 +40,12 @@ Or visit the [NuGet package page](https://www.nuget.org/packages/MSBuild.Version
 
 ## 🛠️ Usage Instructions
 
-1. **Post-installation Setup**:  
-   Choose either **per-project** or **solution-wide** versioning:
+1. **Post-installation Setup**:
+   Choose either **per-project** or **solution-wide** versioning (when `$(VersionFile)` is not explicitly overridden):
    - **Per-Project Versioning (default)**: After installing the package, locate the `Version.txt` file in the **Properties** folder of your project.
-   - **Single Solution-Wide Versioning**: Create a single `Version.txt` (or `version.txt`) file in your solution's root directory (`$(SolutionDir)`). When present, `MSBuild.Version.Target` automatically prioritizes the solution-level file over project-level `Properties/Version.txt` files and increments it once per solution build so all projects in the solution share the same version.
+   - **Single Solution-Wide Versioning**: Create a single `Version.txt` (or `version.txt`) file in your solution's root directory (`$(SolutionDir)`). When `$(VersionFile)` is unset and a solution-level file is present, `MSBuild.Version.Target` automatically prioritizes it over project-level `Properties/Version.txt` files and increments it once per solution build so all projects in the solution share the same version.
 
-   Update the file with your current version in the SemVer format:  
+   Update the file with your current version in the SemVer format:
    ```
    Major.Minor.Patch
    ```
