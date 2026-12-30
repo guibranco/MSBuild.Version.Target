@@ -19,8 +19,9 @@ It integrates seamlessly with your project by:
   - Major and minor versions are manually maintained.
   - Build (patch) version is automatically incremented during the build process.
 - **Centralized Solution-Level Versioning**:
-  - Supports a single `Version.txt` (or `version.txt`) at the solution root (`$(SolutionDir)`) shared across all projects in the solution, incrementing once per solution build so every project receives the same version.
-  - Remains backwards compatible with per-project `Properties/Version.txt` files (prioritizing a solution-level `Version.txt` when both exist).
+  - Supports a single `Version.txt` (or `version.txt`) at the solution root (`$(SolutionDir)`) shared across all projects in the solution, incrementing atomically once per solution build (including parallel `/m` builds and mixed project configurations) so every project receives the same version.
+  - Updates `Properties/AssemblyInfo.cs` for classic projects and sets generated assembly metadata properties (`Version`, `PackageVersion`, `AssemblyVersion`, `FileVersion`, `InformationalVersion`) for modern SDK-style projects.
+  - Remains backwards compatible with per-project `Properties/Version.txt` files (prioritizing a solution-level `Version.txt` when `$(VersionFile)` is unset and both exist).
 - Configurable via MSBuild (`$(VersionFile)`).
 - Works in CI/CD pipelines or local builds.
   

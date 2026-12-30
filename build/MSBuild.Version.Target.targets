@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
+        <_MSBuildVersionTaskFactory Condition="Exists('$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll')">RoslynCodeTaskFactory</_MSBuildVersionTaskFactory>
+        <_MSBuildVersionTaskFactory Condition="'$(_MSBuildVersionTaskFactory)' == ''">CodeTaskFactory</_MSBuildVersionTaskFactory>
+        <_MSBuildVersionTaskAssembly Condition="Exists('$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll')">$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll</_MSBuildVersionTaskAssembly>
+        <_MSBuildVersionTaskAssembly Condition="'$(_MSBuildVersionTaskAssembly)' == ''">$(MSBuildToolsPath)\Microsoft.Build.Tasks.v4.0.dll</_MSBuildVersionTaskAssembly>
+    </PropertyGroup>
+
+    <PropertyGroup Condition="'$(_MSBuildVersionSharedCall)' != 'true'">
         <_SolutionUpperVersionFile Condition="'$(SolutionDir)' != '' and '$(SolutionDir)' != '*Undefined*'">$([System.IO.Path]::Combine('$(SolutionDir)', 'Version.txt'))</_SolutionUpperVersionFile>
         <_SolutionLowerVersionFile Condition="'$(SolutionDir)' != '' and '$(SolutionDir)' != '*Undefined*'">$([System.IO.Path]::Combine('$(SolutionDir)', 'version.txt'))</_SolutionLowerVersionFile>
         <_IsSolutionVersionFile>false</_IsSolutionVersionFile>
@@ -10,29 +17,86 @@
         <VersionFile Condition="'$(VersionFile)' == '' and Exists('Properties/Version.txt')">Properties/Version.txt</VersionFile>
         <VersionFile Condition="'$(VersionFile)' == '' and Exists('Properties/version.txt')">Properties/version.txt</VersionFile>
         <VersionFile Condition="'$(VersionFile)' == ''">Properties/Version.txt</VersionFile>
-
-        <_MSBuildVersionTaskFactory Condition="Exists('$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll')">RoslynCodeTaskFactory</_MSBuildVersionTaskFactory>
-        <_MSBuildVersionTaskFactory Condition="'$(_MSBuildVersionTaskFactory)' == ''">CodeTaskFactory</_MSBuildVersionTaskFactory>
-        <_MSBuildVersionTaskAssembly Condition="Exists('$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll')">$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll</_MSBuildVersionTaskAssembly>
-        <_MSBuildVersionTaskAssembly Condition="'$(_MSBuildVersionTaskAssembly)' == ''">$(MSBuildToolsPath)\Microsoft.Build.Tasks.v4.0.dll</_MSBuildVersionTaskAssembly>
     </PropertyGroup>
 
-    <UsingTask TaskName="ResolveVersionIncrementState" TaskFactory="$(_MSBuildVersionTaskFactory)" AssemblyFile="$(_MSBuildVersionTaskAssembly)">
+    <UsingTask TaskName="EvaluateVersionIncrementPolicy" TaskFactory="$(_MSBuildVersionTaskFactory)" AssemblyFile="$(_MSBuildVersionTaskAssembly)">
         <ParameterGroup>
             <VersionFile ParameterType="System.String" Required="true" />
+            <ProjectDirectory ParameterType="System.String" Required="true" />
             <IsSolutionVersionFile ParameterType="System.Boolean" Required="true" />
-            <IsRelease ParameterType="System.Boolean" Required="true" />
+            <Configuration ParameterType="System.String" />
+            <SolutionConfigurationContents ParameterType="System.String" />
+            <CanonicalVersionFile ParameterType="System.String" Output="true" />
             <ShouldIncrement ParameterType="System.Boolean" Output="true" />
-            <EffectiveVersionFile ParameterType="System.String" Output="true" />
         </ParameterGroup>
         <Task>
             <Using Namespace="System" />
             <Using Namespace="System.IO" />
             <Using Namespace="System.Text.RegularExpressions" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                string combined = Path.IsPathRooted(VersionFile)
+                    ? VersionFile
+                    : Path.Combine(ProjectDirectory, VersionFile);
+                CanonicalVersionFile = Path.GetFullPath(combined);
+
+                bool decidedFromSolution = false;
+                if (IsSolutionVersionFile && !string.IsNullOrWhiteSpace(SolutionConfigurationContents))
+                {
+                    MatchCollection matches = Regex.Matches(
+                        SolutionConfigurationContents,
+                        @"<ProjectConfiguration\b([^>]*)>\s*([^|<>\s]+)",
+                        RegexOptions.IgnoreCase);
+                    int activeProjects = 0;
+                    bool hasNonRelease = false;
+                    foreach (Match match in matches)
+                    {
+                        string attrs = match.Groups[1].Value;
+                        if (Regex.IsMatch(attrs, @"\bBuildProjectInSolution\s*=\s*""False""", RegexOptions.IgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        activeProjects++;
+                        string cfg = match.Groups[2].Value.Trim();
+                        if (!string.Equals(cfg, "Release", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hasNonRelease = true;
+                        }
+                    }
+
+                    if (activeProjects > 0)
+                    {
+                        ShouldIncrement = hasNonRelease;
+                        decidedFromSolution = true;
+                    }
+                }
+
+                if (!decidedFromSolution)
+                {
+                    ShouldIncrement = !string.Equals(
+                        (Configuration ?? string.Empty).Trim(),
+                        "Release",
+                        StringComparison.OrdinalIgnoreCase);
+                }
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
+    <UsingTask TaskName="ResolveAndUpdateVersionFile" TaskFactory="$(_MSBuildVersionTaskFactory)" AssemblyFile="$(_MSBuildVersionTaskAssembly)">
+        <ParameterGroup>
+            <VersionFile ParameterType="System.String" Required="true" />
+            <ShouldIncrement ParameterType="System.Boolean" Required="true" />
+            <ResolvedPayload ParameterType="System.String" Output="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System" />
+            <Using Namespace="System.Globalization" />
+            <Using Namespace="System.IO" />
+            <Using Namespace="System.Text" />
+            <Using Namespace="System.Text.RegularExpressions" />
             <Using Namespace="System.Threading" />
             <Using Namespace="Microsoft.Build.Framework" />
             <Code Type="Fragment" Language="cs"><![CDATA[
-                EffectiveVersionFile = VersionFile;
                 string fullPath = Path.GetFullPath(VersionFile);
                 string normalized = fullPath.ToUpperInvariant();
                 ulong fnv = 14695981039346656037UL;
@@ -41,7 +105,9 @@
                     fnv ^= normalized[i];
                     fnv *= 1099511628211UL;
                 }
+
                 string mutexName = "Local\\MSBuildVersionTarget_" + fnv.ToString("x16");
+                string cacheKey = "MSBuild.Version.Target:" + normalized + ":" + (ShouldIncrement ? "inc" : "read");
 
                 using (Mutex mutex = new Mutex(false, mutexName))
                 {
@@ -55,57 +121,75 @@
                         acquired = true;
                     }
 
+                    if (!acquired)
+                    {
+                        Log.LogError("Timed out waiting for version file mutex '{0}'.", mutexName);
+                        return false;
+                    }
+
                     try
                     {
-                        if (IsRelease)
+                        IBuildEngine4 engine4 = BuildEngine as IBuildEngine4;
+                        if (engine4 != null)
                         {
-                            ShouldIncrement = false;
-                        }
-                        else if (!IsSolutionVersionFile)
-                        {
-                            ShouldIncrement = true;
-                        }
-                        else
-                        {
-                            string key = "MSBuild.Version.Target:" + normalized;
-                            IBuildEngine4 engine4 = BuildEngine as IBuildEngine4;
-                            if (engine4 == null)
+                            string cached = engine4.GetRegisteredTaskObject(cacheKey, RegisteredTaskObjectLifetime.Build) as string;
+                            if (!string.IsNullOrEmpty(cached))
                             {
-                                ShouldIncrement = true;
+                                ResolvedPayload = cached;
+                                return true;
                             }
-                            else
+                        }
+
+                        if (!File.Exists(fullPath))
+                        {
+                            Log.LogError("Version file was not found at '{0}'.", fullPath);
+                            return false;
+                        }
+
+                        string rawContent = File.ReadAllText(fullPath).Trim();
+                        Match match = Regex.Match(rawContent, @"^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$");
+                        if (!match.Success)
+                        {
+                            Log.LogError("Invalid version '{0}' in '{1}'. Expected Major.Minor.Build or Major.Minor.Build.Revision.", rawContent, fullPath);
+                            return false;
+                        }
+
+                        int major = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+                        int minor = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+                        int build = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
+                        bool isFourPart = match.Groups[4].Success;
+                        int revision = isFourPart ? int.Parse(match.Groups[4].Value, CultureInfo.InvariantCulture) : 0;
+
+                        if (ShouldIncrement)
+                        {
+                            build = checked(build + 1);
+                            string updatedText = isFourPart
+                                ? string.Format(CultureInfo.InvariantCulture, "{0}.{1}.{2}.{3}", major, minor, build, revision)
+                                : string.Format(CultureInfo.InvariantCulture, "{0}.{1}.{2}", major, minor, build);
+
+                            string dir = Path.GetDirectoryName(fullPath);
+                            string tempPath = Path.Combine(dir, ".Version.txt." + Guid.NewGuid().ToString("N") + ".tmp");
+                            try
                             {
-                                object existing = engine4.GetRegisteredTaskObject(key, RegisteredTaskObjectLifetime.Build);
-                                if (existing == null)
+                                File.WriteAllText(tempPath, updatedText, new UTF8Encoding(false));
+                                File.Copy(tempPath, fullPath, true);
+                            }
+                            finally
+                            {
+                                if (File.Exists(tempPath))
                                 {
-                                    engine4.RegisterTaskObject(key, "incremented", RegisteredTaskObjectLifetime.Build, true);
-                                    ShouldIncrement = true;
-                                }
-                                else
-                                {
-                                    ShouldIncrement = false;
+                                    File.Delete(tempPath);
                                 }
                             }
                         }
 
-                        if (File.Exists(fullPath))
+                        string payload = string.Format(CultureInfo.InvariantCulture, "{0}.{1}.{2}.{3}", major, minor, build, revision);
+                        if (engine4 != null)
                         {
-                            string rawText = File.ReadAllText(fullPath).Trim();
-                            if (Regex.IsMatch(rawText, @"^\d+\.\d+\.\d+$"))
-                            {
-                                string fourPart = rawText + ".0";
-                                if (ShouldIncrement && !IsRelease)
-                                {
-                                    File.WriteAllText(fullPath, fourPart);
-                                }
-                                else
-                                {
-                                    string tempFile = Path.Combine(Path.GetTempPath(), "MSBuildVersionTarget_" + fnv.ToString("x16") + "_" + rawText + ".txt");
-                                    File.WriteAllText(tempFile, fourPart);
-                                    EffectiveVersionFile = tempFile;
-                                }
-                            }
+                            engine4.RegisterTaskObject(cacheKey, payload, RegisteredTaskObjectLifetime.Build, true);
                         }
+
+                        ResolvedPayload = payload;
                     }
                     finally
                     {
@@ -119,32 +203,91 @@
         </Task>
     </UsingTask>
 
-    <Target Name="MSBuildVersionTarget" BeforeTargets="BeforeBuild">
-        <PropertyGroup>
-            <_IsReleaseConfiguration>false</_IsReleaseConfiguration>
-            <_IsReleaseConfiguration Condition="'$(Configuration)' == 'Release'">true</_IsReleaseConfiguration>
-        </PropertyGroup>
-        <ResolveVersionIncrementState VersionFile="$(VersionFile)"
-                                      IsSolutionVersionFile="$(_IsSolutionVersionFile)"
-                                      IsRelease="$(_IsReleaseConfiguration)">
-            <Output TaskParameter="ShouldIncrement" PropertyName="_ShouldIncrementVersionFile" />
-            <Output TaskParameter="EffectiveVersionFile" PropertyName="_EffectiveVersionFile" />
-        </ResolveVersionIncrementState>
+    <UsingTask TaskName="ApplyResolvedVersionToProject" TaskFactory="$(_MSBuildVersionTaskFactory)" AssemblyFile="$(_MSBuildVersionTaskAssembly)">
+        <ParameterGroup>
+            <ResolvedPayload ParameterType="System.String" Required="true" />
+            <AssemblyInfoFile ParameterType="System.String" Required="true" />
+            <ShouldUpdateAssemblyInfo ParameterType="System.Boolean" Required="true" />
+            <Major ParameterType="System.Int32" Output="true" />
+            <Minor ParameterType="System.Int32" Output="true" />
+            <Build ParameterType="System.Int32" Output="true" />
+            <Revision ParameterType="System.Int32" Output="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System" />
+            <Using Namespace="System.Globalization" />
+            <Using Namespace="System.IO" />
+            <Using Namespace="System.Text.RegularExpressions" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                string[] parts = ResolvedPayload.Trim().Split('.');
+                Major = int.Parse(parts[0], CultureInfo.InvariantCulture);
+                Minor = int.Parse(parts[1], CultureInfo.InvariantCulture);
+                Build = int.Parse(parts[2], CultureInfo.InvariantCulture);
+                Revision = parts.Length > 3 ? int.Parse(parts[3], CultureInfo.InvariantCulture) : 0;
 
-        <Version Condition="'$(_IsReleaseConfiguration)' != 'true' and '$(_ShouldIncrementVersionFile)' == 'true'" VersionFile="$(_EffectiveVersionFile)" BuildType="Increment">
+                if (ShouldUpdateAssemblyInfo && File.Exists(AssemblyInfoFile))
+                {
+                    string content = File.ReadAllText(AssemblyInfoFile);
+                    string replacement = string.Format(CultureInfo.InvariantCulture, "{0}.{1}.{2}.{3}", Major, Minor, Build, Revision);
+                    string updated = Regex.Replace(content, @"(\d+)\.(\d+)\.(\d+)(\.\d+)?", replacement);
+                    if (!string.Equals(content, updated, StringComparison.Ordinal))
+                    {
+                        File.WriteAllText(AssemblyInfoFile, updated);
+                    }
+                }
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
+    <Target Name="_MSBuildVersionTargetResolveShared" Outputs="$(_ResolvedVersionPayload)">
+        <ResolveAndUpdateVersionFile VersionFile="$(_SharedVersionFile)"
+                                     ShouldIncrement="$(_SharedShouldIncrement)">
+            <Output TaskParameter="ResolvedPayload" PropertyName="_ResolvedVersionPayload" />
+        </ResolveAndUpdateVersionFile>
+    </Target>
+
+    <Target Name="MSBuildVersionTarget"
+            BeforeTargets="BeforeBuild;GetAssemblyVersion;GenerateAssemblyInfo;CoreGenerateAssemblyInfo"
+            Condition="'$(_MSBuildVersionSharedCall)' != 'true'">
+        <PropertyGroup>
+            <_ProjectAssemblyInfoFile>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', 'Properties', 'AssemblyInfo.cs'))</_ProjectAssemblyInfoFile>
+        </PropertyGroup>
+
+        <EvaluateVersionIncrementPolicy VersionFile="$(VersionFile)"
+                                        ProjectDirectory="$(MSBuildProjectDirectory)"
+                                        IsSolutionVersionFile="$(_IsSolutionVersionFile)"
+                                        Configuration="$(Configuration)"
+                                        SolutionConfigurationContents="$(CurrentSolutionConfigurationContents)">
+            <Output TaskParameter="CanonicalVersionFile" PropertyName="_CanonicalVersionFile" />
+            <Output TaskParameter="ShouldIncrement" PropertyName="_EffectiveShouldIncrement" />
+        </EvaluateVersionIncrementPolicy>
+
+        <MSBuild Projects="$(MSBuildThisFileFullPath)"
+                 Targets="_MSBuildVersionTargetResolveShared"
+                 ToolsVersion="$(MSBuildToolsVersion)"
+                 Properties="_MSBuildVersionSharedCall=true;_SharedVersionFile=$(_CanonicalVersionFile);_SharedShouldIncrement=$(_EffectiveShouldIncrement)"
+                 RemoveProperties="Configuration;Platform;TargetFramework;TargetFrameworks;RuntimeIdentifier;SelfContained;PublishSingleFile;PublishTrimmed;ProjectGuid;MSBuildProjectDefaultTargets;SetConfiguration;SetPlatform;SetTargetFramework">
+            <Output TaskParameter="TargetOutputs" PropertyName="_ResolvedVersionPayload" />
+        </MSBuild>
+
+        <ApplyResolvedVersionToProject ResolvedPayload="$(_ResolvedVersionPayload)"
+                                       AssemblyInfoFile="$(_ProjectAssemblyInfoFile)"
+                                       ShouldUpdateAssemblyInfo="$(_EffectiveShouldIncrement)">
             <Output TaskParameter="Major" PropertyName="Major" />
             <Output TaskParameter="Minor" PropertyName="Minor" />
             <Output TaskParameter="Build" PropertyName="Build" />
             <Output TaskParameter="Revision" PropertyName="Revision" />
-        </Version>
-        <Version Condition="'$(_IsReleaseConfiguration)' == 'true' or '$(_ShouldIncrementVersionFile)' != 'true'" VersionFile="$(_EffectiveVersionFile)">
-            <Output TaskParameter="Major" PropertyName="Major" />
-            <Output TaskParameter="Minor" PropertyName="Minor" />
-            <Output TaskParameter="Build" PropertyName="Build" />
-            <Output TaskParameter="Revision" PropertyName="Revision" />
-        </Version>
+        </ApplyResolvedVersionToProject>
+
+        <PropertyGroup Condition="'$(UsingMicrosoftNETSdk)' == 'true' and !Exists('$(_ProjectAssemblyInfoFile)')">
+            <Version>$(Major).$(Minor).$(Build)</Version>
+            <PackageVersion>$(Major).$(Minor).$(Build)</PackageVersion>
+            <AssemblyVersion>$(Major).$(Minor).$(Build).$(Revision)</AssemblyVersion>
+            <FileVersion>$(Major).$(Minor).$(Build).$(Revision)</FileVersion>
+            <InformationalVersion>$(Major).$(Minor).$(Build)</InformationalVersion>
+        </PropertyGroup>
+
+        <Message Importance="Low" Text="MSBuild.Version.Target task factory: $(_MSBuildVersionTaskFactory)" />
         <Message Text="Current version: $(Major).$(Minor).$(Build)" />
-        <FileUpdate Condition="'$(_IsReleaseConfiguration)' != 'true' and Exists('Properties\AssemblyInfo.cs')" Files="Properties\AssemblyInfo.cs" Regex="(\d+)\.(\d+)\.(\d+)(\.\d+)?" ReplacementText="$(Major).$(Minor).$(Build).$(Revision)" />
-        <FileUpdate Condition="'$(_IsReleaseConfiguration)' != 'true' and '$(_ShouldIncrementVersionFile)' == 'true'" Files="$(VersionFile)" Regex="(\d+)\.(\d+)\.(\d+)(\.\d+)?" ReplacementText="$(Major).$(Minor).$(Build).$(Revision)" />
     </Target>
 </Project>
